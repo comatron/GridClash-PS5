@@ -25,6 +25,6 @@ d['downloadDataSize'] = 256
 d['localizedParameters']['en-US']['titleName'] = name
 json.dump(d, open(out, 'w'), indent=2)
 P
-cp /home/claude/ps5/assets/icon0.png /home/claude/ps5/assets/pic0.dds /home/claude/ps5/assets/pic1.dds "$OUT/$TID/sce_sys/"
+cp /home/claude/ps5/assets/icon0.png /home/claude/ps5/assets/pic0.dds /home/claude/ps5/assets/pic1.dds /home/claude/ps5/assets/snd0.at9 "$OUT/$TID/sce_sys/"
 strings -n 6 "$OUT/build/eboot.elf" | grep -o "lib[A-Za-z0-9_]*\.prx" | sort -u | tr '\n' ' '; echo
 cd "$OUT" && rm -f "$TID.zip" && zip -qr "$TID.zip" "$TID" && ls -la "$TID.zip"
