@@ -1,0 +1,13 @@
+diff --git a/drivers/gl_context/SCsub b/drivers/gl_context/SCsub
+index 6a3ac95..f4f1452 100644
+--- a/drivers/gl_context/SCsub
++++ b/drivers/gl_context/SCsub
+@@ -3,7 +3,7 @@ from misc.utility.scons_hints import *
+ 
+ Import("env")
+ 
+-if env["platform"] in ["macos", "windows", "linuxbsd"]:
++if env["platform"] in ["macos", "windows", "linuxbsd", "ps5"]:
+     # Thirdparty source files
+     thirdparty_dir = "#thirdparty/glad/"
+     thirdparty_sources = ["gl.c"]

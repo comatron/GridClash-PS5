@@ -1,0 +1,21 @@
+#!/usr/bin/env python
+from misc.utility.scons_hints import *
+
+Import("env")
+
+ps5_files = [
+    "godot_ps5.cpp",
+    "os_ps5.cpp",
+    "display_server_ps5.cpp",
+    "audio_driver_ps5.cpp",
+    "joypad_ps5.cpp",
+    "runtime/ps5-support.c",
+    "runtime/ps5-posix.c",
+    "runtime/ps5-heap.c",
+    "runtime/gc-shims.c",
+    "runtime/tls-init-shims.cpp",
+    "runtime/ps5-crt.cpp",
+    "runtime/ps5-cpp-runtime.cpp",
+]
+
+prog = env.add_program("#bin/godot", ps5_files)
