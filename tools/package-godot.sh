@@ -2,7 +2,7 @@
 # Packs the PS5 Godot build plus GridClash's PCK into a title folder.
 set -euo pipefail
 TID=${TID:-PPSA97310}
-NAME=${NAME:-GridClash PS5 Test}
+NAME=${NAME:-GridClash}
 SDK=/home/claude/ps5/ps5-native-app-boilerplate/.deps/native/ps5-payload-sdk
 GL=/home/claude/ps5/ps5-opengl/build/sdk/ps5-opengl-core33
 TOOL=/home/claude/ps5/t8/build/host/ps5-native-tool
@@ -25,9 +25,6 @@ d['downloadDataSize'] = 256
 d['localizedParameters']['en-US']['titleName'] = name
 json.dump(d, open(out, 'w'), indent=2)
 P
-python3 -c "
-from PIL import Image
-im=Image.open('/home/claude/gridclash/Icons/export/icon_512.png').convert('RGB').resize((512,512))
-im.save('$OUT/$TID/sce_sys/icon0.png')"
+cp /home/claude/ps5/assets/icon0.png /home/claude/ps5/assets/pic0.dds /home/claude/ps5/assets/pic1.dds "$OUT/$TID/sce_sys/"
 strings -n 6 "$OUT/build/eboot.elf" | grep -o "lib[A-Za-z0-9_]*\.prx" | sort -u | tr '\n' ' '; echo
 cd "$OUT" && rm -f "$TID.zip" && zip -qr "$TID.zip" "$TID" && ls -la "$TID.zip"
