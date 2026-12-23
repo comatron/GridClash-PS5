@@ -1,5 +1,5 @@
 --- a/src/gallium/ps5/ps5_screen.c	2026-12-23 19:29:14.834915211 +0100
-+++ b/src/gallium/ps5/ps5_screen.c	2026-12-23 20:04:13.948164839 +0100
++++ b/src/gallium/ps5/ps5_screen.c	2026-12-23 20:10:02.939137412 +0100
 @@ -110,6 +110,8 @@
  #endif
  /* Runtime setters/queue are process-global, including across pipe_screens. */
@@ -17,7 +17,45 @@
     ps5_screen_submit_lock(NULL);
     ps5_screen_submit_unlock(NULL);
  #endif
-@@ -4603,7 +4606,10 @@
+@@ -316,6 +319,10 @@
+    int64_t stencil_direct_start;
+    unsigned render_arena_first_slot;
+    unsigned render_arena_slot_count;
++   /* GridClash: true while the CPU has not written the backing since its last
++    * cache flush. Static textures and vertex buffers then skip the per-draw
++    * clflush of their whole allocation (megabytes per draw before). */
++   bool gc_clean;
+ };
+ 
+ struct ps5_transfer {
+@@ -2679,7 +2686,9 @@
+             : ps5_tiled_surface_size(texture->base.width0,
+                                      texture->base.height0);
+ 
+-         if (tiled_render_target && !multisampled &&
++         if (texture->gc_clean)
++            ; /* GridClash: no CPU write since the last flush */
++         else if (tiled_render_target && !multisampled &&
+              texture->base.target == PIPE_TEXTURE_2D)
+             ps5_flush_batch_backing(
+                slot == 1 && !merged_geometry ? flush_cache : NULL, 2 + unit,
+@@ -2690,13 +2699,14 @@
+                tiled_depth_target ||
+                texture->base.target == PIPE_TEXTURE_2D_ARRAY
+                   ? texture->allocation_size : tiled_size);
+-      } else {
++      } else if (!texture->gc_clean) {
+          /* Eligible batches retain read-only linear fragment textures. Any CPU
+           * texture access drains the batch, invalidating this flush cache. */
+          ps5_flush_batch_backing(
+             slot == 1 && !merged_geometry ? flush_cache : NULL, 2 + unit,
+             texture->data, texture->size);
+       }
++      ((struct ps5_resource *)texture)->gc_clean = true;
+    }
+    if (texture_count != expected_texture_count)
+       return false;
+@@ -4603,7 +4613,12 @@
     unsigned format_size;
  
     (void)context;
@@ -26,10 +64,12 @@
 +    * still uses (Godot appends its per-frame instance data), so no batch drain. */
 +   if (!(base && base->target == PIPE_BUFFER && (usage & PIPE_MAP_UNSYNCHRONIZED)))
 +      ps5_draw_batch_drain_buffer(base);
++   if (usage & PIPE_MAP_WRITE)
++      resource->gc_clean = false;
     if (!out_transfer)
        return NULL;
     *out_transfer = NULL;
-@@ -4791,7 +4797,9 @@
+@@ -4791,7 +4806,9 @@
                            struct pipe_transfer *transfer,
                            const struct pipe_box *box)
  {
@@ -40,7 +80,7 @@
     (void)context;
     (void)transfer;
     (void)box;
-@@ -4806,7 +4814,9 @@
+@@ -4806,7 +4823,9 @@
        (struct ps5_resource *)transfer->resource;
  
     (void)context;
@@ -51,7 +91,28 @@
     if (ps5->staging && (transfer->usage & PIPE_MAP_WRITE) &&
         (transfer->resource->bind & PIPE_BIND_DEPTH_STENCIL) &&
         !resource->depth_staging_size &&
-@@ -7991,6 +8001,10 @@
+@@ -5572,6 +5591,8 @@
+ static void
+ ps5_blit(struct pipe_context *context, const struct pipe_blit_info *info)
+ {
++   if (info && info->dst.resource)
++      ((struct ps5_resource *)info->dst.resource)->gc_clean = false;
+    struct ps5_context *ps5 = (struct ps5_context *)context;
+    struct ps5_resource *dst_resource;
+    struct pipe_transfer *src_transfer = NULL;
+@@ -7276,7 +7297,10 @@
+             context->last_draw_status = -9;
+             return;
+          }
+-         ps5_flush_gpu_data(vertex_resource->data, vertex_resource->size);
++         if (!vertex_resource->gc_clean) {
++            ps5_flush_gpu_data(vertex_resource->data, vertex_resource->size);
++            vertex_resource->gc_clean = true;
++         }
+          descriptor_index++;
+       }
+       user_data[vertex_metadata->vertex_buffer_table_user_data_dword] =
+@@ -7991,6 +8015,10 @@
  
     if (!info || !draws || !num_draws || indirect ||
         (info->mode != MESA_PRIM_TRIANGLES &&
@@ -62,7 +123,7 @@
          !(context->deferred_color_clear && context->blitter && context->blitter->running &&
            info->mode == MESA_PRIM_TRIANGLE_FAN && num_draws == 1 &&
            !info->index_size && info->instance_count == 1 && !info->start_instance &&
-@@ -8201,11 +8215,13 @@
+@@ -8201,11 +8229,13 @@
  #endif
  }
  
@@ -76,7 +137,7 @@
     if (ps5_agc_gate2_batch_end() != 0) {
        /* No late error can safely be reported as success by a later GL call. */
        fputs("[ps5-gallium] deferred batch cleanup failed; terminating before resource release\n", stderr);
-@@ -8270,12 +8286,95 @@
+@@ -8270,12 +8300,95 @@
           for (unsigned i = 0; i < ps5_deferred.slots[slot].retained_count; ++i)
              hazard |= ps5_buffer_overlaps_resource(buffer, ps5_deferred.slots[slot].retained[i]);
        }
@@ -173,7 +234,7 @@
  static bool
  ps5_try_deferred_draw(struct pipe_context *base,
                        const struct pipe_draw_info *info, unsigned drawid_offset,
-@@ -8290,14 +8389,22 @@
+@@ -8290,14 +8403,22 @@
     bool handled = false;
  
     simple_mtx_lock(&ps5_deferred_mutex);
@@ -197,7 +258,7 @@
     if (!draws[0].count) {
        context->last_draw_status = 0;
        handled = true;
-@@ -8332,8 +8439,10 @@
+@@ -8332,8 +8453,10 @@
     context->descriptor_storage[0] = saved[1];
     context->descriptor_storage[1] = saved[2];
     handled = true;
@@ -209,7 +270,7 @@
  out:
     for (unsigned stage = 0; stage < 3; ++stage)
        pipe_resource_reference(&storage[stage], NULL);
-@@ -10831,7 +10940,9 @@
+@@ -10831,11 +10954,14 @@
  
     (void)base;
     (void)usage;
@@ -219,3 +280,8 @@
     if (!buffer || buffer->base.target != PIPE_BUFFER || !data ||
         offset > buffer->size || size > buffer->size - offset)
        return;
+    memcpy(buffer->data + offset, data, size);
++   buffer->gc_clean = false;
+ }
+ 
+ static void
