@@ -11,6 +11,24 @@ index 6a3ac95..f4f1452 100644
      # Thirdparty source files
      thirdparty_dir = "#thirdparty/glad/"
      thirdparty_sources = ["gl.c"]
+diff --git a/drivers/gles3/storage/texture_storage.cpp b/drivers/gles3/storage/texture_storage.cpp
+index 83f8e89..673e895 100644
+--- a/drivers/gles3/storage/texture_storage.cpp
++++ b/drivers/gles3/storage/texture_storage.cpp
+@@ -2557,7 +2557,12 @@ void TextureStorage::_update_render_target_color(RenderTarget *rt) {
+ 		rt->color_type = GL_FLOAT;
+ 		rt->color_format_size = 8;
+ 		rt->image_format = Image::FORMAT_RGBAF;
+-	} else if (rt->is_transparent) {
++	} else if (rt->is_transparent
++#ifdef PS5_ENABLED
++			// PS5 OpenGL batches draws only into RGBA8 targets; RGB10_A2 makes every draw wait for the GPU.
++			|| true
++#endif
++	) {
+ 		rt->color_internal_format = GL_RGBA8;
+ 		rt->color_format = GL_RGBA;
+ 		rt->color_type = GL_UNSIGNED_BYTE;
 diff --git a/drivers/unix/net_socket_unix.cpp b/drivers/unix/net_socket_unix.cpp
 index 01cd557..79ecab3 100644
 --- a/drivers/unix/net_socket_unix.cpp
