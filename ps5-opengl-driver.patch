@@ -1,5 +1,5 @@
 --- a/src/gallium/ps5/ps5_screen.c	2026-12-23 19:29:14.834915211 +0100
-+++ b/src/gallium/ps5/ps5_screen.c	2026-12-23 20:10:02.939137412 +0100
++++ b/src/gallium/ps5/ps5_screen.c	2026-12-23 20:18:07.173207122 +0100
 @@ -110,6 +110,8 @@
  #endif
  /* Runtime setters/queue are process-global, including across pipe_screens. */
@@ -123,7 +123,52 @@
          !(context->deferred_color_clear && context->blitter && context->blitter->running &&
            info->mode == MESA_PRIM_TRIANGLE_FAN && num_draws == 1 &&
            !info->index_size && info->instance_count == 1 && !info->start_instance &&
-@@ -8201,11 +8229,13 @@
+@@ -8050,6 +8078,31 @@
+    return true;
+ }
+ 
++#define GC_POOL_MAX (PS5_MULTIDRAW_BATCH_CAPACITY + 8u)
++static struct pipe_resource *gc_pool[3][GC_POOL_MAX];
++static unsigned gc_pool_count[3];
++static struct pipe_resource *
++gc_pool_take(unsigned stage, size_t size)
++{
++   while (gc_pool_count[stage]) {
++      struct pipe_resource *r = gc_pool[stage][--gc_pool_count[stage]];
++      if (((struct ps5_resource *)r)->size == size)
++         return r;
++      pipe_resource_reference(&r, NULL);
++   }
++   return NULL;
++}
++static void
++gc_pool_give(unsigned stage, struct pipe_resource **r)
++{
++   if (*r && gc_pool_count[stage] < GC_POOL_MAX && p_atomic_read(&(*r)->reference.count) == 1) {
++      gc_pool[stage][gc_pool_count[stage]++] = *r;
++      *r = NULL;
++      return;
++   }
++   pipe_resource_reference(r, NULL);
++}
++
+ static bool
+ ps5_batch_copy_descriptors(struct pipe_context *base,
+                            struct pipe_resource *const saved[3],
+@@ -8059,7 +8112,11 @@
+       const struct ps5_resource *source = (const struct ps5_resource *)saved[stage];
+       if (!source || !source->data || source->base.target != PIPE_BUFFER)
+          return false;
+-      storage[stage] = base->screen->resource_create(base->screen, &source->base);
++      /* GridClash: reuse descriptor copies from earlier, already completed
++       * batches instead of a direct-memory allocation (kernel calls) per draw. */
++      storage[stage] = gc_pool_take(stage, source->size);
++      if (!storage[stage])
++         storage[stage] = base->screen->resource_create(base->screen, &source->base);
+       struct ps5_resource *copy = (struct ps5_resource *)storage[stage];
+       if (!copy || !copy->data || copy->size != source->size)
+          return false;
+@@ -8201,21 +8258,22 @@
  #endif
  }
  
@@ -137,7 +182,18 @@
     if (ps5_agc_gate2_batch_end() != 0) {
        /* No late error can safely be reported as success by a later GL call. */
        fputs("[ps5-gallium] deferred batch cleanup failed; terminating before resource release\n", stderr);
-@@ -8270,12 +8300,95 @@
+       fflush(stderr);
+       _Exit(EXIT_FAILURE);
+    }
+-   printf("[ps5-deferred-batch] draws=%u result=0\n", ps5_deferred.count);
+    for (unsigned slot = 0; slot < ps5_deferred.count; ++slot) {
+       for (unsigned stage = 0; stage < 3; ++stage)
+-         pipe_resource_reference(&ps5_deferred.slots[slot].storage[stage], NULL);
++         gc_pool_give(stage, &ps5_deferred.slots[slot].storage[stage]);
+       for (unsigned i = 0; i < ps5_deferred.slots[slot].retained_count; ++i)
+          pipe_resource_reference(&ps5_deferred.slots[slot].retained[i], NULL);
+    }
+@@ -8270,12 +8328,95 @@
           for (unsigned i = 0; i < ps5_deferred.slots[slot].retained_count; ++i)
              hazard |= ps5_buffer_overlaps_resource(buffer, ps5_deferred.slots[slot].retained[i]);
        }
@@ -234,7 +290,7 @@
  static bool
  ps5_try_deferred_draw(struct pipe_context *base,
                        const struct pipe_draw_info *info, unsigned drawid_offset,
-@@ -8290,14 +8403,22 @@
+@@ -8290,14 +8431,22 @@
     bool handled = false;
  
     simple_mtx_lock(&ps5_deferred_mutex);
@@ -258,7 +314,7 @@
     if (!draws[0].count) {
        context->last_draw_status = 0;
        handled = true;
-@@ -8332,8 +8453,10 @@
+@@ -8332,8 +8481,10 @@
     context->descriptor_storage[0] = saved[1];
     context->descriptor_storage[1] = saved[2];
     handled = true;
@@ -270,7 +326,7 @@
  out:
     for (unsigned stage = 0; stage < 3; ++stage)
        pipe_resource_reference(&storage[stage], NULL);
-@@ -10831,11 +10954,14 @@
+@@ -10831,11 +10982,14 @@
  
     (void)base;
     (void)usage;
