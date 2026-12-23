@@ -7,6 +7,7 @@ ps5_files = [
     "godot_ps5.cpp",
     "os_ps5.cpp",
     "display_server_ps5.cpp",
+    "rendering_context_driver_vulkan_ps5.cpp",
     "audio_driver_ps5.cpp",
     "joypad_ps5.cpp",
     "runtime/ps5-support.c",

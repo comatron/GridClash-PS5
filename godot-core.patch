@@ -137,3 +137,26 @@ index 01cd557..79ecab3 100644
  	if (ret != 0) {
  		WARN_PRINT("Unable to change non-block mode.");
  	}
+diff --git a/drivers/vulkan/rendering_context_driver_vulkan.cpp b/drivers/vulkan/rendering_context_driver_vulkan.cpp
+index 96f633f..a51c638 100644
+--- a/drivers/vulkan/rendering_context_driver_vulkan.cpp
++++ b/drivers/vulkan/rendering_context_driver_vulkan.cpp
+@@ -891,10 +891,17 @@ Error RenderingContextDriverVulkan::_create_vulkan_instance(const VkInstanceCrea
+ 	return OK;
+ }
+ 
++#if defined(USE_VOLK) && defined(PS5_ENABLED)
++extern "C" VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(VkInstance, const char *);
++#endif
++
+ Error RenderingContextDriverVulkan::initialize() {
+ 	Error err;
+ 
+-#ifdef USE_VOLK
++#if defined(USE_VOLK) && defined(PS5_ENABLED)
++	// PS5: no loader, RADV is linked into the title.
++	volkInitializeCustom((PFN_vkGetInstanceProcAddr)vk_icdGetInstanceProcAddr);
++#elif defined(USE_VOLK)
+ 	if (volkInitialize() != VK_SUCCESS) {
+ 		return FAILED;
+ 	}

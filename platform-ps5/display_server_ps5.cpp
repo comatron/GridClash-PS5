@@ -9,19 +9,25 @@
 #include "core/input/input.h"
 #include "core/os/os.h"
 #include "core/input/input_event.h"
+#ifdef GLES3_ENABLED
 #include "drivers/gles3/rasterizer_gles3.h"
+#endif
+#ifdef VULKAN_ENABLED
+#include "rendering_context_driver_vulkan_ps5.h"
+#include "servers/rendering/renderer_rd/renderer_compositor_rd.h"
+#include "servers/rendering/rendering_device.h"
+#endif
 #include "servers/display/native_menu.h"
 
 #include <cstdio>
 #include <cstring>
 
 DisplayServer *DisplayServerPS5::create_func(const String &p_rendering_driver, DisplayServerEnums::WindowMode p_mode, DisplayServerEnums::VSyncMode p_vsync_mode, uint32_t p_flags, const Vector2i *p_position, const Vector2i &p_resolution, int p_screen, DisplayServerEnums::Context p_context, int64_t p_parent_window, Error &r_error) {
-	DisplayServerPS5 *ds = memnew(DisplayServerPS5(r_error));
+	DisplayServerPS5 *ds = memnew(DisplayServerPS5(p_rendering_driver, p_vsync_mode, r_error));
 	if (r_error != OK) {
 		memdelete(ds);
 		return nullptr;
 	}
-	RasterizerGLES3::make_current(true);
 	return ds;
 }
 
@@ -30,6 +36,9 @@ void DisplayServerPS5::register_ps5_driver() {
 }
 
 bool DisplayServerPS5::_init_egl() {
+#ifndef GLES3_ENABLED
+	return false;
+#else
 	egl_display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
 	EGLint major = 0, minor = 0;
 	if (egl_display == EGL_NO_DISPLAY || !eglInitialize(egl_display, &major, &minor)) {
@@ -72,17 +81,27 @@ bool DisplayServerPS5::_init_egl() {
 	eglSwapInterval(egl_display, 1);
 	fprintf(stderr, "ps5: EGL %d.%d, surface %dx%d\n", major, minor, w, h);
 	return true;
+#endif
 }
 
 void DisplayServerPS5::window_set_vsync_mode(DisplayServerEnums::VSyncMode p_vsync_mode, DisplayServerEnums::WindowID p_window) {
+#ifdef VULKAN_ENABLED
+	if (rendering_context) {
+		rendering_context->window_set_vsync_mode(p_window, p_vsync_mode);
+		return;
+	}
+#endif
+#ifdef GLES3_ENABLED
 	if (egl_display != EGL_NO_DISPLAY) {
 		eglSwapInterval(egl_display, p_vsync_mode == DisplayServerEnums::VSYNC_DISABLED ? 0 : 1);
 	}
+#endif
 }
 
 uint64_t ps5_swap_usec = 0;
 
 void DisplayServerPS5::swap_buffers() {
+#ifdef GLES3_ENABLED
 	if (egl_surface != EGL_NO_SURFACE) {
 		uint64_t t0 = OS::get_singleton()->get_ticks_usec();
 		eglSwapBuffers(egl_display, egl_surface);
@@ -109,6 +128,7 @@ void DisplayServerPS5::swap_buffers() {
 			fprintf(stderr, "\n");
 		}
 	}
+#endif
 }
 
 void DisplayServerPS5::_dispatch_input_events(const Ref<InputEvent> &p_event) {
@@ -251,13 +271,77 @@ void DisplayServerPS5::process_events() {
 	Input::get_singleton()->flush_buffered_events();
 }
 
-DisplayServerPS5::DisplayServerPS5(Error &r_error) {
-	r_error = _init_egl() ? OK : ERR_UNAVAILABLE;
+bool DisplayServerPS5::_init_vulkan(DisplayServerEnums::VSyncMode p_vsync_mode) {
+#ifdef VULKAN_ENABLED
+	rendering_context = memnew(RenderingContextDriverVulkanPS5);
+	if (rendering_context->initialize() != OK) {
+		fprintf(stderr, "ps5-vk: context initialize failed\n");
+		memdelete(rendering_context);
+		rendering_context = nullptr;
+		return false;
+	}
+	int dummy = 0;
+	if (rendering_context->window_create(DisplayServerEnums::MAIN_WINDOW_ID, &dummy) != OK) {
+		fprintf(stderr, "ps5-vk: window_create failed\n");
+		memdelete(rendering_context);
+		rendering_context = nullptr;
+		return false;
+	}
+	rendering_context->window_set_size(DisplayServerEnums::MAIN_WINDOW_ID, screen_size.width, screen_size.height);
+	rendering_context->window_set_vsync_mode(DisplayServerEnums::MAIN_WINDOW_ID, p_vsync_mode);
+	rendering_device = memnew(RenderingDevice);
+	if (rendering_device->initialize(rendering_context, DisplayServerEnums::MAIN_WINDOW_ID) != OK) {
+		fprintf(stderr, "ps5-vk: rendering device initialize failed\n");
+		memdelete(rendering_device);
+		rendering_device = nullptr;
+		memdelete(rendering_context);
+		rendering_context = nullptr;
+		return false;
+	}
+	rendering_device->screen_create(DisplayServerEnums::MAIN_WINDOW_ID);
+	RendererCompositorRD::make_current();
+	fprintf(stderr, "ps5-vk: Vulkan rendering device ready\n");
+	return true;
+#else
+	return false;
+#endif
+}
+
+DisplayServerPS5::DisplayServerPS5(const String &p_rendering_driver, DisplayServerEnums::VSyncMode p_vsync_mode, Error &r_error) {
+	use_vulkan = false;
+	if (p_rendering_driver == "vulkan") {
+		use_vulkan = _init_vulkan(p_vsync_mode);
+		if (!use_vulkan) {
+			fprintf(stderr, "ps5: Vulkan failed, falling back to OpenGL\n");
+		}
+	}
+	if (use_vulkan) {
+		r_error = OK;
+	} else {
+		r_error = _init_egl() ? OK : ERR_UNAVAILABLE;
+#ifdef GLES3_ENABLED
+		if (r_error == OK) {
+			RasterizerGLES3::make_current(true);
+		}
+#endif
+	}
 	native_menu = memnew(NativeMenu);
 	Input::get_singleton()->set_event_dispatch_function(_dispatch_input_events);
 }
 
 DisplayServerPS5::~DisplayServerPS5() {
+#ifdef VULKAN_ENABLED
+	if (rendering_device) {
+		rendering_device->screen_free(DisplayServerEnums::MAIN_WINDOW_ID);
+		memdelete(rendering_device);
+		rendering_device = nullptr;
+	}
+	if (rendering_context) {
+		rendering_context->window_destroy(DisplayServerEnums::MAIN_WINDOW_ID);
+		memdelete(rendering_context);
+		rendering_context = nullptr;
+	}
+#endif
 	if (native_menu) {
 		memdelete(native_menu);
 		native_menu = nullptr;

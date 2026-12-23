@@ -61,10 +61,6 @@ def configure(env: "SConsEnvironment"):
         CPPDEFINES=[
             "UNIX_ENABLED",
             "PS5_ENABLED",
-            "GLES3_ENABLED",
-            "GLAD_ENABLED",
-            "EGL_ENABLED",
-            "EGL_STATIC",
             "NO_FCNTL",
             ("_GNU_SOURCE", 1),
         ]
@@ -90,7 +86,6 @@ def configure(env: "SConsEnvironment"):
             "-Wl,-e,_start",
             "-Wl,-T," + os.path.join(rt, "ps5-pie.ld"),
             "-Wl,--version-script=" + os.path.join(rt, "ps5-symbols.map"),
-            "-Wl,-u,ps5_agc_gate2_run",
             "-Wl,--as-needed",
             "-Wl,-z,nodynamic-undefined-weak",
             "-L" + gl + "/lib",
@@ -104,6 +99,7 @@ def configure(env: "SConsEnvironment"):
         subprocess.check_output(["clang-18", "--print-resource-dir"]).decode().strip()
         + "/lib/linux/libclang_rt.builtins-x86_64.a"
     )
+    radv = os.environ.get("PS5_RADV_ARCHIVE", "")
     sys_libs = [
         sdk + "/target/lib/libkernel.so",
         sdk + "/target/lib/libScePad.so",
@@ -116,15 +112,45 @@ def configure(env: "SConsEnvironment"):
         sdk + "/target/lib/libSceVideoOut.so",
         sdk + "/target/lib/libSceAudioOut.so",
         sdk + "/target/lib/libSceNet.so",
-        gl + "/lib/libSceAgc.so",
-        gl + "/lib/libSceAgcDriver.so",
+        (rt + "/stubs/libSceAgc_vk.so") if (env["vulkan"] and radv) else (gl + "/lib/libSceAgc.so"),
+        (rt + "/stubs/libSceAgcDriver_vk.so") if (env["vulkan"] and radv) else (gl + "/lib/libSceAgcDriver.so"),
         sdk + "/target/lib/libSceLibcInternal.so",
     ]
+    radv = os.environ.get("PS5_RADV_ARCHIVE", "")
+    if not (env["vulkan"] and radv):
+        # OpenGL 3.3 through ps5-opengl (both Mesa builds cannot be linked together).
+        env.Append(CPPDEFINES=["GLES3_ENABLED", "GLAD_ENABLED", "EGL_ENABLED", "EGL_STATIC"])
+        env.Append(LINKFLAGS=["-Wl,-u,ps5_agc_gate2_run"])
+        env.Append(LIBS=[env.File(gl + "/lib/libPS5OpenGLCore33.a")])
+    if env["vulkan"] and radv:
+        # Vulkan: RADV from PS5_Vulkan (Mihawk, GPL-3.0), linked into the title
+        # the way PS5_Vulkan/tools/radv-link.sh does it.
+        env.Append(CPPDEFINES=["VULKAN_ENABLED", "RD_ENABLED"])
+        platform_lib = sdk + "/target/lib/libps5platform.a"
+        env.Append(LINKFLAGS=["-Wl,--no-dynamic-linker", "-Wl,--whole-archive," + radv + ",--no-whole-archive", "-Wl,--wrap=fclose", "-Wl,--wrap=fflush"])
+        own = set(wraps)
+        names = """qsort_r mkstemps openlog popen pclose open_memstream __xuname __memset_chk regcomp regexec regfree
+            regerror localtime_r newlocale freelocale strtod_l strtof_l dladdr utimensat localeconv_l strtoll_l
+            strtoull_l strtold_l snprintf_l sscanf_l asprintf_l strcoll_l strxfrm_l strftime_l wcscoll_l wcsxfrm_l
+            btowc_l wctob_l iswctype_l mbrlen_l mbrtowc_l mbsrtowcs_l mbsnrtowcs_l wcrtomb_l wcsnrtombs_l mbtowc_l
+            ___mb_cur_max_l ___runetype_l ___tolower_l ___toupper_l __runes_for_locale catopen catgets catclose
+            backtrace backtrace_symbols_fd __cxa_thread_atexit_impl arc4random arc4random_buf arc4random_uniform
+            gmtime_r statvfs fstatvfs futimens clock_nanosleep getaddrinfo freeaddrinfo if_nameindex if_freenameindex
+            fdopendir rewinddir dirfd nl_langinfo nl_langinfo_l getpwuid_r posix_fallocate openat unlinkat fchmodat
+            fstatat mkdirat renameat memfd_create localeconv strcasestr mkstemp link symlink""".split()
+        import subprocess as sp
+        defined = sp.run([sdk + "/bin/llvm-nm", "--defined-only", platform_lib], capture_output=True, text=True).stdout
+        for n in names:
+            if n not in own and (" T ps5_" + n + "\n") in defined:
+                env.Append(LINKFLAGS=["-Wl,--defsym=" + n + "=ps5_" + n])
+        env.Append(LIBS=[env.File(platform_lib)])
+    else:
+        env["vulkan"] = False
+
     env.Append(
         LIBS=[
             env.File(pacbrew + "/lib/libSDL2.a"),
             env.File(pacbrew + "/lib/libiconv.a"),
-            env.File(gl + "/lib/libPS5OpenGLCore33.a"),
         ]
         + [env.File(x) for x in sys_libs]
         + ["c++", "c++abi", "unwind", "c", env.File(builtins)]

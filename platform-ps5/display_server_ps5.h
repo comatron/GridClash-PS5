@@ -32,9 +32,13 @@
 
 #include "servers/display/display_server.h"
 
+#ifdef GLES3_ENABLED
 #include "platform_egl.h"
+#endif
 
 class InputEvent;
+class RenderingContextDriver;
+class RenderingDevice;
 class NativeMenu;
 
 class DisplayServerPS5 : public DisplayServer {
@@ -45,6 +49,9 @@ private:
 
 	static Vector<String> get_rendering_drivers_func() {
 		Vector<String> drivers;
+#ifdef VULKAN_ENABLED
+		drivers.push_back("vulkan");
+#endif
 		drivers.push_back("opengl3");
 		return drivers;
 	}
@@ -55,11 +62,19 @@ private:
 	void _dispatch_input_event(const Ref<InputEvent> &p_event);
 
 	NativeMenu *native_menu = nullptr;
+#ifdef GLES3_ENABLED
 	EGLDisplay egl_display = EGL_NO_DISPLAY;
 	EGLSurface egl_surface = EGL_NO_SURFACE;
 	EGLContext egl_context = EGL_NO_CONTEXT;
+#endif
 	Size2i screen_size = Size2i(1920, 1080);
 	bool _init_egl();
+	bool _init_vulkan(DisplayServerEnums::VSyncMode p_vsync_mode);
+#ifdef VULKAN_ENABLED
+	RenderingContextDriver *rendering_context = nullptr;
+	RenderingDevice *rendering_device = nullptr;
+#endif
+	bool use_vulkan = false;
 	Callable input_event_callback;
 	Callable input_text_callback;
 	bool ime_loaded = false;
@@ -213,6 +228,6 @@ public:
 
 	static void register_ps5_driver();
 
-	DisplayServerPS5(Error &r_error);
+	DisplayServerPS5(const String &p_rendering_driver, DisplayServerEnums::VSyncMode p_vsync_mode, Error &r_error);
 	~DisplayServerPS5();
 };
