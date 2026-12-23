@@ -1,5 +1,5 @@
 --- a/src/gallium/ps5/ps5_screen.c	2026-12-23 19:29:14.834915211 +0100
-+++ b/src/gallium/ps5/ps5_screen.c	2026-12-23 19:39:54.386788358 +0100
++++ b/src/gallium/ps5/ps5_screen.c	2026-12-23 20:04:13.948164839 +0100
 @@ -110,6 +110,8 @@
  #endif
  /* Runtime setters/queue are process-global, including across pipe_screens. */
@@ -29,7 +29,29 @@
     if (!out_transfer)
        return NULL;
     *out_transfer = NULL;
-@@ -7991,6 +7997,10 @@
+@@ -4791,7 +4797,9 @@
+                           struct pipe_transfer *transfer,
+                           const struct pipe_box *box)
+ {
+-   ps5_draw_batch_drain_buffer(transfer ? transfer->resource : NULL);
++   if (!(transfer && transfer->resource && transfer->resource->target == PIPE_BUFFER &&
++         (transfer->usage & PIPE_MAP_UNSYNCHRONIZED)))
++      ps5_draw_batch_drain_buffer(transfer ? transfer->resource : NULL);
+    (void)context;
+    (void)transfer;
+    (void)box;
+@@ -4806,7 +4814,9 @@
+       (struct ps5_resource *)transfer->resource;
+ 
+    (void)context;
+-   ps5_draw_batch_drain_buffer(transfer->resource);
++   /* GridClash: see ps5_transfer_map; an unsynchronized buffer write needs no drain. */
++   if (!(transfer->resource->target == PIPE_BUFFER && (transfer->usage & PIPE_MAP_UNSYNCHRONIZED)))
++      ps5_draw_batch_drain_buffer(transfer->resource);
+    if (ps5->staging && (transfer->usage & PIPE_MAP_WRITE) &&
+        (transfer->resource->bind & PIPE_BIND_DEPTH_STENCIL) &&
+        !resource->depth_staging_size &&
+@@ -7991,6 +8001,10 @@
  
     if (!info || !draws || !num_draws || indirect ||
         (info->mode != MESA_PRIM_TRIANGLES &&
@@ -40,7 +62,7 @@
          !(context->deferred_color_clear && context->blitter && context->blitter->running &&
            info->mode == MESA_PRIM_TRIANGLE_FAN && num_draws == 1 &&
            !info->index_size && info->instance_count == 1 && !info->start_instance &&
-@@ -8201,11 +8211,13 @@
+@@ -8201,11 +8215,13 @@
  #endif
  }
  
@@ -54,7 +76,7 @@
     if (ps5_agc_gate2_batch_end() != 0) {
        /* No late error can safely be reported as success by a later GL call. */
        fputs("[ps5-gallium] deferred batch cleanup failed; terminating before resource release\n", stderr);
-@@ -8270,12 +8282,95 @@
+@@ -8270,12 +8286,95 @@
           for (unsigned i = 0; i < ps5_deferred.slots[slot].retained_count; ++i)
              hazard |= ps5_buffer_overlaps_resource(buffer, ps5_deferred.slots[slot].retained[i]);
        }
@@ -151,7 +173,7 @@
  static bool
  ps5_try_deferred_draw(struct pipe_context *base,
                        const struct pipe_draw_info *info, unsigned drawid_offset,
-@@ -8290,14 +8385,22 @@
+@@ -8290,14 +8389,22 @@
     bool handled = false;
  
     simple_mtx_lock(&ps5_deferred_mutex);
@@ -175,7 +197,7 @@
     if (!draws[0].count) {
        context->last_draw_status = 0;
        handled = true;
-@@ -8332,8 +8435,10 @@
+@@ -8332,8 +8439,10 @@
     context->descriptor_storage[0] = saved[1];
     context->descriptor_storage[1] = saved[2];
     handled = true;
@@ -187,7 +209,7 @@
  out:
     for (unsigned stage = 0; stage < 3; ++stage)
        pipe_resource_reference(&storage[stage], NULL);
-@@ -10831,7 +10936,9 @@
+@@ -10831,7 +10940,9 @@
  
     (void)base;
     (void)usage;
