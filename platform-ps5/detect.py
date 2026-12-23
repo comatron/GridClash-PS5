@@ -110,6 +110,8 @@ def configure(env: "SConsEnvironment"):
         sdk + "/target/lib/libSceKeyboard.so",
         sdk + "/target/lib/libSceUserService.so",
         sdk + "/target/lib/libSceImeDialog.so",
+        sdk + "/target/lib/libSceSysmodule.so",
+        os.path.dirname(os.path.abspath(__file__)) + "/runtime/stubs/libSceCommonDialog.so",
         sdk + "/target/lib/libSceSystemService.so",
         sdk + "/target/lib/libSceVideoOut.so",
         sdk + "/target/lib/libSceAudioOut.so",

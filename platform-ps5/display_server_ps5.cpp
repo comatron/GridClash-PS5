@@ -121,7 +121,133 @@ void DisplayServerPS5::_dispatch_input_event(const Ref<InputEvent> &p_event) {
 	}
 }
 
+// ---------------------------------------------------------------- System keyboard (IME dialog)
+// Struct layout and call order as in ProsperoStore's ime.cpp (tested on PS5).
+struct PS5ImeParam {
+	int32_t user_id, type;
+	uint64_t supported_languages;
+	int32_t enter_label, input_method;
+	void *filter;
+	uint32_t option, max_text_length;
+	char16_t *input_text_buffer;
+	float pos_x, pos_y;
+	int32_t horizontal_alignment, vertical_alignment;
+	const char16_t *placeholder, *title;
+	int8_t reserved[16];
+};
+struct PS5ImeResult {
+	int32_t outcome;
+	int8_t reserved[12];
+};
+static_assert(sizeof(PS5ImeParam) == 96, "IME param layout");
+
+extern "C" {
+int sceCommonDialogInitialize();
+int sceImeDialogAbort();
+int sceImeDialogGetResult(PS5ImeResult *result);
+int sceImeDialogGetStatus();
+int sceImeDialogInit(const PS5ImeParam *param, const void *extended);
+int sceImeDialogTerm();
+int sceSysmoduleLoadModule(uint16_t module_id);
+int sceUserServiceGetForegroundUser(int32_t *user_id);
+}
+
+void DisplayServerPS5::virtual_keyboard_show(const String &p_existing_text, const Rect2 &p_screen_rect, DisplayServerEnums::VirtualKeyboardType p_type, int p_max_length, int p_cursor_start, int p_cursor_end) {
+	if (ime_active) {
+		return;
+	}
+	if (!ime_loaded) {
+		const int init = sceCommonDialogInitialize();
+		if (init < 0 && (uint32_t)init != 0x80b80002u) {
+			fprintf(stderr, "ps5: CommonDialog init failed 0x%x\n", (unsigned)init);
+			return;
+		}
+		if (sceSysmoduleLoadModule(0x0096) < 0) {
+			fprintf(stderr, "ps5: IME module load failed\n");
+			return;
+		}
+		ime_loaded = true;
+	}
+	PS5ImeParam param = {};
+	if (sceUserServiceGetForegroundUser(&param.user_id) < 0) {
+		return;
+	}
+	const int cap = int(sizeof(ime_buffer) / sizeof(ime_buffer[0])) - 1;
+	const int max_len = (p_max_length > 0 && p_max_length < cap) ? p_max_length : cap;
+	Char16String text = p_existing_text.utf16();
+	memset(ime_buffer, 0, sizeof(ime_buffer));
+	for (int i = 0; i < text.length() && i < max_len; i++) {
+		ime_buffer[i] = text[i];
+	}
+	const char *title = "GridClash";
+	for (int i = 0; title[i]; i++) {
+		ime_title[i] = title[i];
+	}
+	param.enter_label = 0;
+	param.max_text_length = (uint32_t)max_len;
+	param.input_text_buffer = ime_buffer;
+	param.horizontal_alignment = 1;
+	param.vertical_alignment = 1;
+	param.placeholder = ime_title;
+	param.title = ime_title;
+	const int r = sceImeDialogInit(&param, nullptr);
+	if (r != 0) {
+		fprintf(stderr, "ps5: IME open failed 0x%x\n", (unsigned)r);
+		return;
+	}
+	ime_active = true;
+	ime_started = OS::get_singleton()->get_ticks_msec();
+}
+
+void DisplayServerPS5::virtual_keyboard_hide() {
+	// The dialog closes itself on OK/Cancel; aborting here would also fire when the
+	// text field merely loses focus while the system keyboard is up.
+}
+
+void DisplayServerPS5::_send_key(Key p_key, bool p_ctrl) {
+	for (int pressed = 1; pressed >= 0; pressed--) {
+		Ref<InputEventKey> ev;
+		ev.instantiate();
+		ev->set_keycode(p_key);
+		ev->set_physical_keycode(p_key);
+		ev->set_ctrl_pressed(p_ctrl);
+		ev->set_pressed(pressed == 1);
+		Input::get_singleton()->parse_input_event(ev);
+	}
+}
+
+void DisplayServerPS5::_ime_poll() {
+	if (!ime_active) {
+		return;
+	}
+	const int status = sceImeDialogGetStatus();
+	if (status == 1 || (status == 0 && OS::get_singleton()->get_ticks_msec() - ime_started < 1000)) {
+		return; // still open
+	}
+	bool accepted = false;
+	if (status == 2) {
+		PS5ImeResult result = {};
+		if (sceImeDialogGetResult(&result) >= 0) {
+			accepted = result.outcome == 0;
+		}
+	}
+	if (sceImeDialogTerm() < 0) {
+		return; // the system still owns the dialog
+	}
+	ime_active = false;
+	if (!accepted) {
+		return;
+	}
+	String text = String::utf16(ime_buffer);
+	// The focused LineEdit takes the whole text (_set_text), then Enter confirms it.
+	if (input_text_callback.is_valid()) {
+		input_text_callback.call(text, true);
+	}
+	_send_key(Key::ENTER);
+}
+
 void DisplayServerPS5::process_events() {
+	_ime_poll();
 	Input::get_singleton()->flush_buffered_events();
 }
 

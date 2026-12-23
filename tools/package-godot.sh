@@ -8,9 +8,13 @@ GL=/home/claude/ps5/ps5-opengl/build/sdk/ps5-opengl-core33
 TOOL=/home/claude/ps5/t8/build/host/ps5-native-tool
 BIN=/home/claude/ps5/godot/bin/godot.ps5.template_release.x86_64
 OUT=/home/claude/ps5/gcps5
+# Link-only import for sceCommonDialogInitialize (the public SDK omits it; never shipped).
+STUBS=/home/claude/ps5/godot/platform/ps5/runtime/stubs
+"$SDK/bin/prospero-clang++" -std=c++20 -O2 -fno-exceptions -fno-rtti -fPIC -c "$STUBS/common_dialog.cpp" -o "$STUBS/common_dialog.o"
+"$SDK/bin/prospero-lld" --shared -soname libSceCommonDialog.sprx -o "$STUBS/libSceCommonDialog.so" "$STUBS/common_dialog.o"
 rm -rf "$OUT/$TID" && mkdir -p "$OUT/$TID/sce_sys" "$OUT/$TID/sce_module" "$OUT/build"
 "$TOOL" link --in "$BIN" --out "$OUT/build/eboot.elf" --stub-dir "$SDK/target/lib" \
-  --stub "$GL/lib/libSceAgc.so" --stub "$GL/lib/libSceAgcDriver.so" \
+  --stub "$GL/lib/libSceAgc.so" --stub "$GL/lib/libSceAgcDriver.so" --stub "$STUBS/libSceCommonDialog.so" \
   --module-sdk 0x02000009 --companion-sdk 0x08050001 --file-name eboot.elf
 "$TOOL" self --sign --in "$OUT/build/eboot.elf" --out "$OUT/$TID/eboot.bin" --magic 0x1D3D154F
 cp /home/claude/ps5/t8/runtime/libc.prx "$OUT/$TID/sce_module/libc.prx"

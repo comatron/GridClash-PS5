@@ -61,9 +61,22 @@ private:
 	Size2i screen_size = Size2i(1920, 1080);
 	bool _init_egl();
 	Callable input_event_callback;
+	Callable input_text_callback;
+	bool ime_loaded = false;
+	bool ime_active = false;
+	uint64_t ime_started = 0;
+	char16_t ime_buffer[256] = {};
+	char16_t ime_title[64] = {};
+	void _ime_poll();
+	void _send_key(Key p_key, bool p_ctrl = false);
 
 public:
-	bool has_feature(DisplayServerEnums::Feature p_feature) const override { return false; }
+	bool has_feature(DisplayServerEnums::Feature p_feature) const override { return p_feature == DisplayServerEnums::FEATURE_VIRTUAL_KEYBOARD; }
+
+	// PS5 system keyboard (IME dialog) for text fields.
+	void virtual_keyboard_show(const String &p_existing_text, const Rect2 &p_screen_rect = Rect2(), DisplayServerEnums::VirtualKeyboardType p_type = DisplayServerEnums::KEYBOARD_TYPE_DEFAULT, int p_max_length = -1, int p_cursor_start = -1, int p_cursor_end = -1) override;
+	void virtual_keyboard_hide() override;
+	int virtual_keyboard_get_height() const override { return 0; }
 	String get_name() const override { return "PS5"; }
 
 	// Stub implementations to prevent warnings from being printed for methods
@@ -104,7 +117,9 @@ public:
 		input_event_callback = p_callable;
 	}
 
-	void window_set_input_text_callback(const Callable &p_callable, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override {}
+	void window_set_input_text_callback(const Callable &p_callable, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override {
+		input_text_callback = p_callable;
+	}
 	void window_set_drop_files_callback(const Callable &p_callable, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override {}
 
 	void window_set_title(const String &p_title, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override {}
@@ -178,8 +193,6 @@ public:
 	void clipboard_set(const String &p_text) override {}
 	void clipboard_set_primary(const String &p_text) override {}
 
-	void virtual_keyboard_show(const String &p_existing_text, const Rect2 &p_screen_rect = Rect2(), DisplayServerEnums::VirtualKeyboardType p_type = DisplayServerEnums::KEYBOARD_TYPE_DEFAULT, int p_max_length = -1, int p_cursor_start = -1, int p_cursor_end = -1) override {}
-	void virtual_keyboard_hide() override {}
 
 	void cursor_set_shape(DisplayServerEnums::CursorShape p_shape) override {}
 	void cursor_set_custom_image(const Ref<Resource> &p_cursor, DisplayServerEnums::CursorShape p_shape = DisplayServerEnums::CURSOR_ARROW, const Vector2 &p_hotspot = Vector2()) override {}
