@@ -12,6 +12,10 @@
 #include "core/config/project_settings.h"
 #include "core/os/main_loop.h"
 #include "main/main.h"
+#include "main/performance.h"
+#include "servers/rendering/rendering_server.h"
+
+extern uint64_t ps5_swap_usec;
 
 #include <sys/stat.h>
 #include <unistd.h>
@@ -101,20 +105,34 @@ void OS_PS5::run() {
 	main_loop->initialize();
 	uint64_t fps_t = OS::get_ticks_msec();
 	uint64_t frames = 0;
+	uint64_t ev_us = 0, it_us = 0;
 	while (true) {
 		frames++;
 		uint64_t now = OS::get_ticks_msec();
 		if (now - fps_t >= 5000) {
-			fprintf(stderr, "ps5: %.1f fps\n", frames * 1000.0 / double(now - fps_t));
+			double f = frames > 0 ? double(frames) : 1.0;
+			RenderingServer *rs = RenderingServer::get_singleton();
+			fprintf(stderr, "ps5: %.1f fps | per frame: events %.1f ms, iteration %.1f ms (swap %.1f ms) | draw calls %d, process %.1f ms, physics %.1f ms\n",
+					frames * 1000.0 / double(now - fps_t), ev_us / f / 1000.0, it_us / f / 1000.0, ps5_swap_usec / f / 1000.0,
+					rs ? (int)rs->get_rendering_info(RenderingServerEnums::RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME) : -1,
+					Performance::get_singleton() ? (double)Performance::get_singleton()->get_monitor(Performance::TIME_PROCESS) * 1000.0 : -1.0,
+					Performance::get_singleton() ? (double)Performance::get_singleton()->get_monitor(Performance::TIME_PHYSICS_PROCESS) * 1000.0 : -1.0);
 			fflush(stderr);
 			fps_t = now;
 			frames = 0;
+			ev_us = it_us = 0;
+			ps5_swap_usec = 0;
 		}
+		uint64_t t0 = get_ticks_usec();
 		DisplayServer::get_singleton()->process_events();
 		if (joypad) {
 			joypad->process_events();
 		}
-		if (Main::iteration()) {
+		uint64_t t1 = get_ticks_usec();
+		ev_us += t1 - t0;
+		bool quit = Main::iteration();
+		it_us += get_ticks_usec() - t1;
+		if (quit) {
 			break;
 		}
 	}

@@ -7,11 +7,13 @@
 #include "display_server_ps5.h"
 
 #include "core/input/input.h"
+#include "core/os/os.h"
 #include "core/input/input_event.h"
 #include "drivers/gles3/rasterizer_gles3.h"
 #include "servers/display/native_menu.h"
 
 #include <cstdio>
+#include <cstring>
 
 DisplayServer *DisplayServerPS5::create_func(const String &p_rendering_driver, DisplayServerEnums::WindowMode p_mode, DisplayServerEnums::VSyncMode p_vsync_mode, uint32_t p_flags, const Vector2i *p_position, const Vector2i &p_resolution, int p_screen, DisplayServerEnums::Context p_context, int64_t p_parent_window, Error &r_error) {
 	DisplayServerPS5 *ds = memnew(DisplayServerPS5(r_error));
@@ -78,9 +80,34 @@ void DisplayServerPS5::window_set_vsync_mode(DisplayServerEnums::VSyncMode p_vsy
 	}
 }
 
+uint64_t ps5_swap_usec = 0;
+
 void DisplayServerPS5::swap_buffers() {
 	if (egl_surface != EGL_NO_SURFACE) {
+		uint64_t t0 = OS::get_singleton()->get_ticks_usec();
 		eglSwapBuffers(egl_display, egl_surface);
+		ps5_swap_usec += OS::get_singleton()->get_ticks_usec() - t0;
+		static bool ext_logged = false;
+		if (!ext_logged) {
+			ext_logged = true;
+			// Which compressed texture formats the driver offers (diagnostics).
+			typedef const unsigned char *(*GetStringi)(unsigned int, unsigned int);
+			typedef void (*GetIntegerv)(unsigned int, int *);
+			GetStringi gsi = (GetStringi)eglGetProcAddress("glGetStringi");
+			GetIntegerv giv = (GetIntegerv)eglGetProcAddress("glGetIntegerv");
+			int n = 0;
+			if (giv) {
+				giv(0x821D /* GL_NUM_EXTENSIONS */, &n);
+			}
+			fprintf(stderr, "ps5: %d GL extensions:", n);
+			for (int i = 0; gsi && i < n; i++) {
+				const char *e = (const char *)gsi(0x1F03 /* GL_EXTENSIONS */, i);
+				if (e && (strstr(e, "compression") || strstr(e, "s3tc") || strstr(e, "rgtc") || strstr(e, "bptc") || strstr(e, "etc") || strstr(e, "astc") || strstr(e, "buffer_storage") || strstr(e, "map_buffer"))) {
+					fprintf(stderr, " %s", e);
+				}
+			}
+			fprintf(stderr, "\n");
+		}
 	}
 }
 
