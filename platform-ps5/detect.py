@@ -135,7 +135,7 @@ def configure(env: "SConsEnvironment"):
             btowc_l wctob_l iswctype_l mbrlen_l mbrtowc_l mbsrtowcs_l mbsnrtowcs_l wcrtomb_l wcsnrtombs_l mbtowc_l
             ___mb_cur_max_l ___runetype_l ___tolower_l ___toupper_l __runes_for_locale catopen catgets catclose
             backtrace backtrace_symbols_fd __cxa_thread_atexit_impl arc4random arc4random_buf arc4random_uniform
-            gmtime_r statvfs fstatvfs futimens clock_nanosleep getaddrinfo freeaddrinfo if_nameindex if_freenameindex
+            gmtime_r statvfs fstatvfs futimens clock_nanosleep
             fdopendir rewinddir dirfd nl_langinfo nl_langinfo_l getpwuid_r posix_fallocate openat unlinkat fchmodat
             fstatat mkdirat renameat memfd_create localeconv strcasestr mkstemp link symlink""".split()
         import subprocess as sp

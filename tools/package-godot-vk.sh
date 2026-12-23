@@ -22,6 +22,7 @@ d = json.load(open('/home/claude/ps5/refs/stk-ps5/sce_sys/param.json'))
 d['titleId'] = tid; d['conceptId'] = tid[4:]
 d['contentId'] = ('UP9000-%s_00-GRIDCLASHPS5' % tid).ljust(36, '0')[:36]
 d['downloadDataSize'] = 256
+d['attribute3'] = 0x80040  # 120 Hz anfragen (wie PS5 vkQuake)
 d['localizedParameters']['en-US']['titleName'] = name
 json.dump(d, open(out, 'w'), indent=2)
 P
