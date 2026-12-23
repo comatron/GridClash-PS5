@@ -13,6 +13,7 @@
 #include "drivers/gles3/rasterizer_gles3.h"
 #endif
 #ifdef VULKAN_ENABLED
+extern "C" int sceSystemServiceHideSplashScreen(void);
 #include "rendering_context_driver_vulkan_ps5.h"
 #include "servers/rendering/renderer_rd/renderer_compositor_rd.h"
 #include "servers/rendering/rendering_device.h"
@@ -300,7 +301,8 @@ bool DisplayServerPS5::_init_vulkan(DisplayServerEnums::VSyncMode p_vsync_mode) 
 	}
 	rendering_device->screen_create(DisplayServerEnums::MAIN_WINDOW_ID);
 	RendererCompositorRD::make_current();
-	fprintf(stderr, "ps5-vk: Vulkan rendering device ready\n");
+	// The system splash covers the title until it is hidden (EGL did this before).
+	fprintf(stderr, "ps5-vk: Vulkan rendering device ready, hide-splash=%08x\n", (unsigned)sceSystemServiceHideSplashScreen());
 	return true;
 #else
 	return false;
