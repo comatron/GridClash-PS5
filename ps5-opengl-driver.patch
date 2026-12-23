@@ -1,0 +1,199 @@
+--- a/src/gallium/ps5/ps5_screen.c	2026-12-23 19:29:14.834915211 +0100
++++ b/src/gallium/ps5/ps5_screen.c	2026-12-23 19:39:54.386788358 +0100
+@@ -110,6 +110,8 @@
+ #endif
+ /* Runtime setters/queue are process-global, including across pipe_screens. */
+ static simple_mtx_t ps5_deferred_mutex = SIMPLE_MTX_INITIALIZER;
++static unsigned gc_diag_flush[8];
++static int gc_diag_from_subdata;
+ static void ps5_draw_batch_flush_locked(void);
+ static void ps5_draw_batch_drain_buffer(struct pipe_resource *resource);
+ #else
+@@ -143,6 +145,7 @@
+ ps5_draw_batch_drain(void)
+ {
+ #ifdef PS5_DEFERRED_DRAW_BATCH
++   gc_diag_flush[5]++;
+    ps5_screen_submit_lock(NULL);
+    ps5_screen_submit_unlock(NULL);
+ #endif
+@@ -4603,7 +4606,10 @@
+    unsigned format_size;
+ 
+    (void)context;
+-   ps5_draw_batch_drain_buffer(base);
++   /* GridClash: an unsynchronized buffer map promises not to touch data the GPU
++    * still uses (Godot appends its per-frame instance data), so no batch drain. */
++   if (!(base && base->target == PIPE_BUFFER && (usage & PIPE_MAP_UNSYNCHRONIZED)))
++      ps5_draw_batch_drain_buffer(base);
+    if (!out_transfer)
+       return NULL;
+    *out_transfer = NULL;
+@@ -7991,6 +7997,10 @@
+ 
+    if (!info || !draws || !num_draws || indirect ||
+        (info->mode != MESA_PRIM_TRIANGLES &&
++        /* GridClash: 2D UI and effects use strips, lines and points a lot; the
++         * draw path sets the topology per draw, so batch them as well. */
++        !(info->mode == MESA_PRIM_TRIANGLE_STRIP || info->mode == MESA_PRIM_LINES ||
++          info->mode == MESA_PRIM_LINE_STRIP || info->mode == MESA_PRIM_POINTS) &&
+         !(context->deferred_color_clear && context->blitter && context->blitter->running &&
+           info->mode == MESA_PRIM_TRIANGLE_FAN && num_draws == 1 &&
+           !info->index_size && info->instance_count == 1 && !info->start_instance &&
+@@ -8201,11 +8211,13 @@
+ #endif
+ }
+ 
++
+ static void
+ ps5_draw_batch_flush_locked(void)
+ {
+    if (!ps5_deferred.owner)
+       return;
++   gc_diag_flush[0]++;
+    if (ps5_agc_gate2_batch_end() != 0) {
+       /* No late error can safely be reported as success by a later GL call. */
+       fputs("[ps5-gallium] deferred batch cleanup failed; terminating before resource release\n", stderr);
+@@ -8270,12 +8282,95 @@
+          for (unsigned i = 0; i < ps5_deferred.slots[slot].retained_count; ++i)
+             hazard |= ps5_buffer_overlaps_resource(buffer, ps5_deferred.slots[slot].retained[i]);
+       }
+-      if (hazard)
++      if (hazard) {
++         gc_diag_flush[(!base || base->target != PIPE_BUFFER) ? 3 : gc_diag_from_subdata ? 6 : 4]++;
+          ps5_draw_batch_flush_locked();
++      }
+    }
+    simple_mtx_unlock(&ps5_deferred_mutex);
+ }
+ 
++
++/* GridClash diagnostics: why draws leave the batched fast path. */
++static unsigned gc_diag_draws, gc_diag_deferred, gc_diag_inelig[24];
++static unsigned gc_diag_tex_fmt[8];
++static void gc_diag_report(void)
++{
++   if (++gc_diag_draws < 3000)
++      return;
++   fprintf(stderr, "gc-diag: draws=%u deferred=%u | inelig:", gc_diag_draws, gc_diag_deferred);
++   for (unsigned i = 0; i < 24; ++i)
++      if (gc_diag_inelig[i]) fprintf(stderr, " r%u=%u", i, gc_diag_inelig[i]);
++   fprintf(stderr, " | flush:");
++   for (unsigned i = 0; i < 8; ++i)
++      if (gc_diag_flush[i]) fprintf(stderr, " f%u=%u", i, gc_diag_flush[i]);
++   fprintf(stderr, " | texfmt:");
++   for (unsigned i = 0; i < 8; ++i)
++      if (gc_diag_tex_fmt[i]) fprintf(stderr, " t%u=%u", i, gc_diag_tex_fmt[i]);
++   fprintf(stderr, "\n");
++   fflush(stderr);
++   gc_diag_draws = gc_diag_deferred = 0;
++   memset(gc_diag_inelig, 0, sizeof(gc_diag_inelig));
++   memset(gc_diag_flush, 0, sizeof(gc_diag_flush));
++   memset(gc_diag_tex_fmt, 0, sizeof(gc_diag_tex_fmt));
++}
++static unsigned
++gc_diag_reason(const struct ps5_context *context, const struct pipe_draw_info *info,
++               const struct pipe_draw_indirect_info *indirect,
++               const struct pipe_draw_start_count_bias *draws, unsigned num_draws)
++{
++   const struct pipe_surface *surface = &context->framebuffer.cbufs[0];
++   const struct ps5_resource *target = (const struct ps5_resource *)surface->texture;
++   const struct ps5_resource *depth = (const struct ps5_resource *)context->framebuffer.zsbuf.texture;
++   const struct pipe_depth_stencil_alpha_state *dsa = context->depth_stencil_alpha;
++   if (num_draws != 1) return 1;
++   if (!info || !draws || indirect) return 2;
++   if (info->mode != MESA_PRIM_TRIANGLES) return 3;
++   if (!info->instance_count || info->primitive_restart || info->has_user_indices) return 4;
++   if ((info->index_size && info->index_size != 2 && info->index_size != 4) ||
++       (info->index_size && !info->index.resource)) return 5;
++   if (!context->vs || !context->fs || context->gs) return 6;
++   if (ps5_shader_texture_count(context->vs)) return 7;
++   if (context->stream_output_target_count || context->render_condition_query ||
++       context->active_occlusion_query || context->active_primitives_generated_query ||
++       context->active_primitives_emitted_query) return 8;
++   if (!context->framebuffer_valid || context->framebuffer.nr_cbufs != 1) return 9;
++   if (depth && (depth->depth_staging_size || !dsa || dsa->stencil[0].enabled ||
++                 dsa->stencil[1].enabled || depth->base.target != PIPE_TEXTURE_2D ||
++                 depth->base.nr_samples > 1 ||
++                 (depth->base.format != PIPE_FORMAT_Z32_FLOAT &&
++                  depth->base.format != PIPE_FORMAT_Z32_FLOAT_S8X24_UINT))) return 10;
++   if (!target || target->base.target != PIPE_TEXTURE_2D) return 11;
++   if (target->base.format != PIPE_FORMAT_R8G8B8A8_UNORM ||
++       surface->format != PIPE_FORMAT_R8G8B8A8_UNORM) return 12;
++   if (target->base.nr_samples > 1 || target->render_staging_size || surface->level ||
++       surface->first_layer || surface->last_layer) return 13;
++   if (context->vertex_buffer_count > PIPE_MAX_ATTRIBS) return 14;
++   for (unsigned i = 0; i < context->vertex_buffer_count; ++i)
++      if (context->vertex_buffers[i].is_user_buffer)
++         return 15;
++   for (unsigned unit = 0; unit < PS5_MAX_TEXTURE_UNITS; ++unit) {
++      if (!ps5_texture_used(context, context->fs, NULL, unit))
++         continue;
++      const struct pipe_sampler_view *view = context->sampler_views[1][unit];
++      const struct ps5_resource *texture = view ? (const struct ps5_resource *)view->texture : NULL;
++      if (!texture || !texture->data || !texture->size) return 16;
++      if (texture == target) return 17;
++      if (texture->base.target != PIPE_TEXTURE_2D || view->target != PIPE_TEXTURE_2D) return 18;
++      if (texture->base.format != PIPE_FORMAT_R8G8B8A8_UNORM || view->format != texture->base.format) {
++         unsigned f = texture->base.format;
++         gc_diag_tex_fmt[f == PIPE_FORMAT_R8_UNORM ? 1 : f == PIPE_FORMAT_R8G8_UNORM ? 2 :
++                         f == PIPE_FORMAT_R16G16B16A16_FLOAT ? 3 : f == PIPE_FORMAT_R8G8B8A8_SRGB ? 4 :
++                         f == PIPE_FORMAT_B8G8R8A8_UNORM ? 5 : f == PIPE_FORMAT_R10G10B10A2_UNORM ? 6 : 7]++;
++         return 19;
++      }
++      if (texture->base.last_level || view->u.tex.first_level || view->u.tex.last_level) return 20;
++      if (texture->base.bind & PIPE_BIND_DISPLAY_TARGET) return 21;
++      if (!ps5_linear_sampled_layout(&texture->base) && !(texture->base.bind & PIPE_BIND_RENDER_TARGET)) return 22;
++      if (texture->base.nr_samples > 1 || texture->depth_staging_size || view->u.tex.first_layer || view->u.tex.last_layer) return 23;
++   }
++   return 0;
++}
+ static bool
+ ps5_try_deferred_draw(struct pipe_context *base,
+                       const struct pipe_draw_info *info, unsigned drawid_offset,
+@@ -8290,14 +8385,22 @@
+    bool handled = false;
+ 
+    simple_mtx_lock(&ps5_deferred_mutex);
+-   if (ps5_deferred.owner && ps5_deferred.owner != context)
++   gc_diag_report();
++   if (ps5_deferred.owner && ps5_deferred.owner != context) {
++      gc_diag_flush[1]++;
+       ps5_draw_batch_flush_locked();
++   }
+    if (!ps5_agc_gate2_batch_begin || !ps5_agc_gate2_batch_end || num_draws != 1 ||
+        (context->blitter && context->blitter->running && !context->deferred_color_clear) ||
+        !ps5_multidraw_eligible(context, info, indirect, draws, num_draws)) {
++      if (context->blitter && context->blitter->running && !context->deferred_color_clear)
++         gc_diag_inelig[0]++;
++      else
++         gc_diag_inelig[gc_diag_reason(context, info, indirect, draws, num_draws)]++;
+       ps5_draw_batch_flush_locked();
+       goto out;
+    }
++   gc_diag_deferred++;
+    if (!draws[0].count) {
+       context->last_draw_status = 0;
+       handled = true;
+@@ -8332,8 +8435,10 @@
+    context->descriptor_storage[0] = saved[1];
+    context->descriptor_storage[1] = saved[2];
+    handled = true;
+-   if (context->last_draw_status || ps5_deferred.count == PS5_MULTIDRAW_BATCH_CAPACITY)
++   if (context->last_draw_status || ps5_deferred.count == PS5_MULTIDRAW_BATCH_CAPACITY) {
++      gc_diag_flush[2]++;
+       ps5_draw_batch_flush_locked();
++   }
+ out:
+    for (unsigned stage = 0; stage < 3; ++stage)
+       pipe_resource_reference(&storage[stage], NULL);
+@@ -10831,7 +10936,9 @@
+ 
+    (void)base;
+    (void)usage;
++   gc_diag_from_subdata = 1;
+    ps5_draw_batch_drain_buffer(resource);
++   gc_diag_from_subdata = 0;
+    if (!buffer || buffer->base.target != PIPE_BUFFER || !data ||
+        offset > buffer->size || size > buffer->size - offset)
+       return;
