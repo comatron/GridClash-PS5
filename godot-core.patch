@@ -11,6 +11,35 @@ index 6a3ac95..f4f1452 100644
      # Thirdparty source files
      thirdparty_dir = "#thirdparty/glad/"
      thirdparty_sources = ["gl.c"]
+diff --git a/drivers/gles3/rasterizer_gles3.cpp b/drivers/gles3/rasterizer_gles3.cpp
+index a4208f4..dcda0b1 100644
+--- a/drivers/gles3/rasterizer_gles3.cpp
++++ b/drivers/gles3/rasterizer_gles3.cpp
+@@ -451,6 +451,12 @@ void RasterizerGLES3::_blit_render_target_to_screen(DisplayServerEnums::WindowID
+ 	glBindTexture(target, rt->color);
+ 	glTexParameteri(target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+ 	glTexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++#ifdef PS5_ENABLED
++	// PS5: Die Bildausgabe liest den Bildschirmspeicher als B-G-R-A.
++	// Beim letzten Kopieren Rot und Blau tauschen.
++	glTexParameteri(target, GL_TEXTURE_SWIZZLE_R, GL_BLUE);
++	glTexParameteri(target, GL_TEXTURE_SWIZZLE_B, GL_RED);
++#endif
+ 
+ 	glDisable(GL_CULL_FACE);
+ 
+@@ -465,6 +471,11 @@ void RasterizerGLES3::_blit_render_target_to_screen(DisplayServerEnums::WindowID
+ 		copy_effects->copy_to_rect(screenrect, linear_to_srgb);
+ 	}
+ 
++#ifdef PS5_ENABLED
++	glBindTexture(target, rt->color);
++	glTexParameteri(target, GL_TEXTURE_SWIZZLE_R, GL_RED);
++	glTexParameteri(target, GL_TEXTURE_SWIZZLE_B, GL_BLUE);
++#endif
+ 	glBindTexture(GL_TEXTURE_2D, 0);
+ }
+ 
 diff --git a/drivers/gles3/storage/texture_storage.cpp b/drivers/gles3/storage/texture_storage.cpp
 index 83f8e89..7367ad2 100644
 --- a/drivers/gles3/storage/texture_storage.cpp
