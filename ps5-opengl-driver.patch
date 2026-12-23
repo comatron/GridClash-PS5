@@ -1,23 +1,30 @@
---- a/src/gallium/ps5/ps5_screen.c	2026-12-23 19:29:14.834915211 +0100
-+++ b/src/gallium/ps5/ps5_screen.c	2026-12-23 20:18:07.173207122 +0100
-@@ -110,6 +110,8 @@
+diff --git a/src/gallium/ps5/ps5_screen.c b/src/gallium/ps5/ps5_screen.c
+index 3d71380..0377845 100644
+--- a/src/gallium/ps5/ps5_screen.c
++++ b/src/gallium/ps5/ps5_screen.c
+@@ -110,6 +110,9 @@ struct ps5_screen {
  #endif
  /* Runtime setters/queue are process-global, including across pipe_screens. */
  static simple_mtx_t ps5_deferred_mutex = SIMPLE_MTX_INITIALIZER;
 +static unsigned gc_diag_flush[8];
++static int64_t gc_t_draw, gc_t_rec, gc_t_flush, gc_t_drain, gc_t_wall0;
 +static int gc_diag_from_subdata;
  static void ps5_draw_batch_flush_locked(void);
  static void ps5_draw_batch_drain_buffer(struct pipe_resource *resource);
  #else
-@@ -143,6 +145,7 @@
+@@ -143,8 +146,11 @@ static void
  ps5_draw_batch_drain(void)
  {
  #ifdef PS5_DEFERRED_DRAW_BATCH
 +   gc_diag_flush[5]++;
++   int64_t gc_t0 = os_time_get_nano();
     ps5_screen_submit_lock(NULL);
     ps5_screen_submit_unlock(NULL);
++   gc_t_drain += os_time_get_nano() - gc_t0;
  #endif
-@@ -316,6 +319,10 @@
+ }
+ 
+@@ -316,6 +322,10 @@ struct ps5_resource {
     int64_t stencil_direct_start;
     unsigned render_arena_first_slot;
     unsigned render_arena_slot_count;
@@ -28,7 +35,7 @@
  };
  
  struct ps5_transfer {
-@@ -2679,7 +2686,9 @@
+@@ -2679,7 +2689,9 @@ ps5_prepare_texture(struct ps5_context *context,
              : ps5_tiled_surface_size(texture->base.width0,
                                       texture->base.height0);
  
@@ -39,7 +46,7 @@
               texture->base.target == PIPE_TEXTURE_2D)
              ps5_flush_batch_backing(
                 slot == 1 && !merged_geometry ? flush_cache : NULL, 2 + unit,
-@@ -2690,13 +2699,14 @@
+@@ -2690,13 +2702,14 @@ ps5_prepare_texture(struct ps5_context *context,
                 tiled_depth_target ||
                 texture->base.target == PIPE_TEXTURE_2D_ARRAY
                    ? texture->allocation_size : tiled_size);
@@ -55,7 +62,7 @@
     }
     if (texture_count != expected_texture_count)
        return false;
-@@ -4603,7 +4613,12 @@
+@@ -4603,7 +4616,12 @@ ps5_transfer_map(struct pipe_context *context, struct pipe_resource *base,
     unsigned format_size;
  
     (void)context;
@@ -69,7 +76,7 @@
     if (!out_transfer)
        return NULL;
     *out_transfer = NULL;
-@@ -4791,7 +4806,9 @@
+@@ -4791,7 +4809,9 @@ ps5_transfer_flush_region(struct pipe_context *context,
                            struct pipe_transfer *transfer,
                            const struct pipe_box *box)
  {
@@ -80,7 +87,7 @@
     (void)context;
     (void)transfer;
     (void)box;
-@@ -4806,7 +4823,9 @@
+@@ -4806,7 +4826,9 @@ ps5_transfer_unmap(struct pipe_context *context,
        (struct ps5_resource *)transfer->resource;
  
     (void)context;
@@ -91,7 +98,7 @@
     if (ps5->staging && (transfer->usage & PIPE_MAP_WRITE) &&
         (transfer->resource->bind & PIPE_BIND_DEPTH_STENCIL) &&
         !resource->depth_staging_size &&
-@@ -5572,6 +5591,8 @@
+@@ -5572,6 +5594,8 @@ ps5_blit_gpu_color(struct ps5_context *context, const struct pipe_blit_info *inf
  static void
  ps5_blit(struct pipe_context *context, const struct pipe_blit_info *info)
  {
@@ -100,7 +107,7 @@
     struct ps5_context *ps5 = (struct ps5_context *)context;
     struct ps5_resource *dst_resource;
     struct pipe_transfer *src_transfer = NULL;
-@@ -7276,7 +7297,10 @@
+@@ -7276,7 +7300,10 @@ ps5_draw_vbo_locked(struct pipe_context *base,
              context->last_draw_status = -9;
              return;
           }
@@ -112,7 +119,7 @@
           descriptor_index++;
        }
        user_data[vertex_metadata->vertex_buffer_table_user_data_dword] =
-@@ -7991,6 +8015,10 @@
+@@ -7991,6 +8018,10 @@ ps5_multidraw_eligible(const struct ps5_context *context,
  
     if (!info || !draws || !num_draws || indirect ||
         (info->mode != MESA_PRIM_TRIANGLES &&
@@ -123,7 +130,7 @@
          !(context->deferred_color_clear && context->blitter && context->blitter->running &&
            info->mode == MESA_PRIM_TRIANGLE_FAN && num_draws == 1 &&
            !info->index_size && info->instance_count == 1 && !info->start_instance &&
-@@ -8050,6 +8078,31 @@
+@@ -8050,6 +8081,31 @@ ps5_multidraw_eligible(const struct ps5_context *context,
     return true;
  }
  
@@ -155,7 +162,7 @@
  static bool
  ps5_batch_copy_descriptors(struct pipe_context *base,
                             struct pipe_resource *const saved[3],
-@@ -8059,7 +8112,11 @@
+@@ -8059,7 +8115,11 @@ ps5_batch_copy_descriptors(struct pipe_context *base,
        const struct ps5_resource *source = (const struct ps5_resource *)saved[stage];
        if (!source || !source->data || source->base.target != PIPE_BUFFER)
           return false;
@@ -168,7 +175,7 @@
        struct ps5_resource *copy = (struct ps5_resource *)storage[stage];
        if (!copy || !copy->data || copy->size != source->size)
           return false;
-@@ -8201,21 +8258,22 @@
+@@ -8201,21 +8261,25 @@ ps5_context_queue_present(struct pipe_context *base, unsigned buffer_index)
  #endif
  }
  
@@ -178,8 +185,12 @@
  {
     if (!ps5_deferred.owner)
        return;
+-   if (ps5_agc_gate2_batch_end() != 0) {
 +   gc_diag_flush[0]++;
-    if (ps5_agc_gate2_batch_end() != 0) {
++   int64_t gc_t0 = os_time_get_nano();
++   int gc_rc = ps5_agc_gate2_batch_end();
++   gc_t_flush += os_time_get_nano() - gc_t0;
++   if (gc_rc != 0) {
        /* No late error can safely be reported as success by a later GL call. */
        fputs("[ps5-gallium] deferred batch cleanup failed; terminating before resource release\n", stderr);
        fflush(stderr);
@@ -193,7 +204,7 @@
        for (unsigned i = 0; i < ps5_deferred.slots[slot].retained_count; ++i)
           pipe_resource_reference(&ps5_deferred.slots[slot].retained[i], NULL);
     }
-@@ -8270,12 +8328,95 @@
+@@ -8270,12 +8334,101 @@ ps5_draw_batch_drain_buffer(struct pipe_resource *base)
           for (unsigned i = 0; i < ps5_deferred.slots[slot].retained_count; ++i)
              hazard |= ps5_buffer_overlaps_resource(buffer, ps5_deferred.slots[slot].retained[i]);
        }
@@ -214,6 +225,12 @@
 +{
 +   if (++gc_diag_draws < 3000)
 +      return;
++   int64_t gc_now = os_time_get_nano();
++   fprintf(stderr, "gc-time: 3000 draws in %.0f ms wall | in draw_vbo %.0f ms (record %.0f, flush/submit %.0f, drain %.0f) | outside %.0f ms\n",
++           gc_t_wall0 ? (gc_now - gc_t_wall0) / 1e6 : 0.0, gc_t_draw / 1e6, gc_t_rec / 1e6,
++           gc_t_flush / 1e6, gc_t_drain / 1e6,
++           gc_t_wall0 ? (gc_now - gc_t_wall0 - gc_t_draw) / 1e6 : 0.0);
++   gc_t_wall0 = gc_now; gc_t_draw = gc_t_rec = gc_t_flush = gc_t_drain = 0;
 +   fprintf(stderr, "gc-diag: draws=%u deferred=%u | inelig:", gc_diag_draws, gc_diag_deferred);
 +   for (unsigned i = 0; i < 24; ++i)
 +      if (gc_diag_inelig[i]) fprintf(stderr, " r%u=%u", i, gc_diag_inelig[i]);
@@ -290,7 +307,7 @@
  static bool
  ps5_try_deferred_draw(struct pipe_context *base,
                        const struct pipe_draw_info *info, unsigned drawid_offset,
-@@ -8290,14 +8431,22 @@
+@@ -8290,14 +8443,22 @@ ps5_try_deferred_draw(struct pipe_context *base,
     bool handled = false;
  
     simple_mtx_lock(&ps5_deferred_mutex);
@@ -314,7 +331,15 @@
     if (!draws[0].count) {
        context->last_draw_status = 0;
        handled = true;
-@@ -8332,8 +8481,10 @@
+@@ -8326,14 +8487,18 @@ ps5_try_deferred_draw(struct pipe_context *base,
+    context->descriptor_storage[0] = ps5_deferred.slots[slot].storage[1];
+    context->descriptor_storage[1] = ps5_deferred.slots[slot].storage[2];
+    context->last_draw_status = 0;
++   int64_t gc_t0 = os_time_get_nano();
+    ps5_draw_vbo_locked(base, info, drawid_offset, indirect, draws, num_draws,
+                        &ps5_deferred.flush_cache);
++   gc_t_rec += os_time_get_nano() - gc_t0;
+    context->vertex_descriptor_table = saved[0];
     context->descriptor_storage[0] = saved[1];
     context->descriptor_storage[1] = saved[2];
     handled = true;
@@ -326,7 +351,35 @@
  out:
     for (unsigned stage = 0; stage < 3; ++stage)
        pipe_resource_reference(&storage[stage], NULL);
-@@ -10831,11 +10982,14 @@
+@@ -8343,7 +8508,7 @@ out:
+ #endif
+ 
+ static void
+-ps5_draw_vbo(struct pipe_context *base, const struct pipe_draw_info *info,
++ps5_draw_vbo_inner(struct pipe_context *base, const struct pipe_draw_info *info,
+              unsigned drawid_offset,
+              const struct pipe_draw_indirect_info *indirect,
+              const struct pipe_draw_start_count_bias *draws,
+@@ -8414,6 +8579,18 @@ ps5_draw_vbo(struct pipe_context *base, const struct pipe_draw_info *info,
+              context->stream_output_target_count, context->gs != NULL);
+ }
+ 
++static void
++ps5_draw_vbo(struct pipe_context *base, const struct pipe_draw_info *info,
++             unsigned drawid_offset,
++             const struct pipe_draw_indirect_info *indirect,
++             const struct pipe_draw_start_count_bias *draws,
++             unsigned num_draws)
++{
++   int64_t gc_t0 = os_time_get_nano();
++   ps5_draw_vbo_inner(base, info, drawid_offset, indirect, draws, num_draws);
++   gc_t_draw += os_time_get_nano() - gc_t0;
++}
++
+ static void
+ ps5_set_framebuffer_state(struct pipe_context *base,
+                           const struct pipe_framebuffer_state *framebuffer)
+@@ -10831,11 +11008,14 @@ ps5_buffer_subdata(struct pipe_context *base, struct pipe_resource *resource,
  
     (void)base;
     (void)usage;
