@@ -11,3 +11,24 @@ index 6a3ac95..f4f1452 100644
      # Thirdparty source files
      thirdparty_dir = "#thirdparty/glad/"
      thirdparty_sources = ["gl.c"]
+diff --git a/drivers/unix/net_socket_unix.cpp b/drivers/unix/net_socket_unix.cpp
+index 01cd557..79ecab3 100644
+--- a/drivers/unix/net_socket_unix.cpp
++++ b/drivers/unix/net_socket_unix.cpp
+@@ -694,6 +694,16 @@ void NetSocketUnix::set_blocking_enabled(bool p_enabled) {
+ 		ret = fcntl(_sock, F_SETFL, opts | O_NONBLOCK);
+ 	}
+ 
++#ifdef PS5_ENABLED
++	// PS5: fcntl(O_NONBLOCK) is refused for sockets; FIONBIO / SO_NBIO work.
++	if (ret != 0) {
++		int nb = p_enabled ? 0 : 1;
++		ret = ioctl(_sock, FIONBIO, &nb);
++		if (ret != 0) {
++			ret = setsockopt(_sock, SOL_SOCKET, 0x1200 /* SO_NBIO */, &nb, sizeof(nb));
++		}
++	}
++#endif
+ 	if (ret != 0) {
+ 		WARN_PRINT("Unable to change non-block mode.");
+ 	}

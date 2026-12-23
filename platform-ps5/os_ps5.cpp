@@ -5,6 +5,8 @@
 
 #include "os_ps5.h"
 
+#include <cstdio>
+
 #include "display_server_ps5.h"
 
 #include "core/config/project_settings.h"
@@ -97,7 +99,17 @@ void OS_PS5::run() {
 		return;
 	}
 	main_loop->initialize();
+	uint64_t fps_t = OS::get_ticks_msec();
+	uint64_t frames = 0;
 	while (true) {
+		frames++;
+		uint64_t now = OS::get_ticks_msec();
+		if (now - fps_t >= 5000) {
+			fprintf(stderr, "ps5: %.1f fps\n", frames * 1000.0 / double(now - fps_t));
+			fflush(stderr);
+			fps_t = now;
+			frames = 0;
+		}
 		DisplayServer::get_singleton()->process_events();
 		if (joypad) {
 			joypad->process_events();
