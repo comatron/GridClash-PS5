@@ -6,4 +6,4 @@ export PS5_OPENGL_SDK=/home/claude/ps5/ps5-opengl/build/sdk/ps5-opengl-core33
 exec scons platform=ps5 target=template_release arch=x86_64 -j2 -k disable_3d=yes disable_xr=yes vulkan=no d3d12=no metal=no accesskit=no sdl=no \
   modules_enabled_by_default=no module_gdscript_enabled=yes module_websocket_enabled=yes module_mbedtls_enabled=yes \
   module_ogg_enabled=yes module_vorbis_enabled=yes module_svg_enabled=yes module_jpg_enabled=yes module_webp_enabled=yes \
-  module_freetype_enabled=yes module_text_server_fb_enabled=yes lto=none debug_symbols=no "$@"
+  module_freetype_enabled=yes module_text_server_fb_enabled=yes lto=none debug_symbols=no disable_path_overrides=no "$@"
