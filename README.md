@@ -12,6 +12,10 @@ remain with Comatron.
 > Status: early test build. Requires a jailbroken PS5 (tested target: firmware 13.60) with
 > KStuff and ShadowMountPlus.
 
+> **Online play: EU server only.** Online matches (invite code, instant endless game) run on a server
+> in Germany. From America or Asia the lag is too high for a good game; local multiplayer (up to
+> 4 DualSense controllers) and bots work everywhere.
+
 ## How the port works
 - `platform-ps5/` is a Godot platform (copy to `platform/ps5` of a Godot 4.7-stable tree and apply
   `godot-core.patch`).
