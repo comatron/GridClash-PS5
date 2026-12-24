@@ -13,6 +13,8 @@ More about the game: https://gridclash.org
 > **Online play: EU server only.** Online matches run on a server in Germany. From America or Asia
 > the lag is too high for a good game; local multiplayer and bots work everywhere.
 
+**Note:** The very first launch after installing takes a little longer (shaders are compiled once); later launches are quick.
+
 ## Install
 1. Download `PPSA97310.zip` from the latest release and unzip it.
 2. Copy the `PPSA97310` folder to `/data/homebrew/` on the PS5 (FTP).

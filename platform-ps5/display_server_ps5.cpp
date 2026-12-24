@@ -268,6 +268,13 @@ void DisplayServerPS5::_ime_poll() {
 }
 
 void DisplayServerPS5::process_events() {
+	// Hide the system splash only after a few frames are on screen (the loading screen),
+	// so the player never sees a black screen while shaders compile.
+	static int frames_seen = 0;
+	if (frames_seen < 4 && ++frames_seen == 4) {
+		unsigned r = (unsigned)sceSystemServiceHideSplashScreen();
+		fprintf(stderr, "ps5-vk: splash hidden at %llu ms (%08x)\n", (unsigned long long)OS::get_singleton()->get_ticks_msec(), r);
+	}
 	_ime_poll();
 	Input::get_singleton()->flush_buffered_events();
 }
@@ -301,8 +308,9 @@ bool DisplayServerPS5::_init_vulkan(DisplayServerEnums::VSyncMode p_vsync_mode) 
 	}
 	rendering_device->screen_create(DisplayServerEnums::MAIN_WINDOW_ID);
 	RendererCompositorRD::make_current();
-	// The system splash covers the title until it is hidden (EGL did this before).
-	fprintf(stderr, "ps5-vk: Vulkan rendering device ready, hide-splash=%08x\n", (unsigned)sceSystemServiceHideSplashScreen());
+	// The system splash stays up while Godot compiles its shaders (slow on the very first start);
+	// it is hidden in process_events() once the first frames have been drawn.
+	fprintf(stderr, "ps5-vk: Vulkan rendering device ready at %llu ms\n", (unsigned long long)OS::get_singleton()->get_ticks_msec());
 	return true;
 #else
 	return false;
