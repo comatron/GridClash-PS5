@@ -36,7 +36,7 @@ remain with Comatron.
 
 - `platform-ps5/` is a Godot platform: copy it to `platform/ps5` of a Godot 4.7-stable tree and apply
   `godot-core.patch`.
-- Graphics: **Vulkan through RADV** from [PS5_Vulkan](https://github.com/mihawk-99/PS5_Vulkan) /
+- Graphics: **Vulkan through RADV** from [PS5_Vulkan](https://github.com/mihawk-99/ps5_vulkan) /
   PS5_Mesa (mihawk-99), linked into the binary. Godot runs its Mobile renderer on it; the screen is a
   `VK_KHR_display` surface (`rendering_context_driver_vulkan_ps5.cpp`). Up to 120 Hz where the console
   output supports it.
