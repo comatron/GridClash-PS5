@@ -3,8 +3,10 @@
 set -euo pipefail
 TID=${TID:-PPSA97310}
 NAME=${NAME:-GridClash}
+# Raise CONTENT_VERSION with every release (the console uses it to detect updates).
+CONTENT_VERSION=${CONTENT_VERSION:-01.001.000}
+MASTER_VERSION=${MASTER_VERSION:-01.01}
 SDK=/home/claude/mihawk-99/ps5_vulkan/.deps/native/ps5-payload-sdk
-GL=/home/claude/ps5/ps5-opengl/build/sdk/ps5-opengl-core33
 TOOL=/home/claude/ps5/t8/build/host/ps5-native-tool
 BIN=/home/claude/ps5/godot/bin/godot.ps5.template_release.x86_64.vk
 OUT=/home/claude/ps5/gcps5
@@ -15,14 +17,17 @@ rm -rf "$OUT/$TID" && mkdir -p "$OUT/$TID/sce_sys" "$OUT/$TID/sce_module" "$OUT/
 "$TOOL" self --sign --in "$OUT/build/eboot.elf" --out "$OUT/$TID/eboot.bin" --magic 0x1D3D154F
 cp /home/claude/ps5/t8/runtime/libc.prx "$OUT/$TID/sce_module/libc.prx"
 cp /home/claude/ps5/game.pck "$OUT/$TID/game.pck"
-python3 - "$TID" "$NAME" "$OUT/$TID/sce_sys/param.json" <<'P'
+python3 - "$TID" "$NAME" "$OUT/$TID/sce_sys/param.json" "$CONTENT_VERSION" "$MASTER_VERSION" <<'P'
 import json, sys
 tid, name, out = sys.argv[1:4]
+CONTENT_VERSION, MASTER_VERSION = sys.argv[4], sys.argv[5]
 d = json.load(open('/home/claude/ps5/refs/stk-ps5/sce_sys/param.json'))
 d['titleId'] = tid; d['conceptId'] = tid[4:]
 d['contentId'] = ('UP9000-%s_00-GRIDCLASHPS5' % tid).ljust(36, '0')[:36]
 d['downloadDataSize'] = 256
-d['attribute3'] = 0x80040  # 120 Hz anfragen (wie PS5 vkQuake)
+d['attribute3'] = 0x80040  # request 120 Hz (like PS5 vkQuake)
+d['contentVersion'] = CONTENT_VERSION
+d['masterVersion'] = MASTER_VERSION
 d['localizedParameters']['en-US']['titleName'] = name
 json.dump(d, open(out, 'w'), indent=2)
 P
